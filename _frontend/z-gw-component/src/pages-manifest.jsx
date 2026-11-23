@@ -28,6 +28,7 @@ export const routes = [
     { path: '/z-gw/home', Component: HomePage },
     { path: '/z-gw/instance', Component: Instance },
     { path: '/z-gw/routes', Component: RouteList },
+    { path: '/z-gw/routes/:id', Component: RouteDetail },
     { path: '/z-gw/metrics', Component: Metrics },
     { path: '/z-gw/docs', Component: ComponentDocPage },
 ]

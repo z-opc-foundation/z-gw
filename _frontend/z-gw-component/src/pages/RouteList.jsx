@@ -11,7 +11,7 @@ import {EmptyState} from '@yuku123/z-frontend-common/ui'
  * opc-api / opc-doc / opc-openapi 三条路由，所以接通后这里应当看到 3 行真数据，而不是空表）。
  * 统计卡走独立的 GET /routes/stats（后端自己再数一遍，两个口径对不上就是仓库有并发问题，页面不替后端圆）。
  */
-export default function RouteList() {
+export default function RouteList({basePath = '/z-gw'}) {
     const navigate = useNavigate()
     const [rows, setRows] = useState([])
     const [stats, setStats] = useState(null)
@@ -87,7 +87,7 @@ export default function RouteList() {
                         columns={[
                             {
                                 title: '路由 ID', dataIndex: 'id', key: 'id',
-                                render: (v) => <a onClick={() => navigate(`/gw/routes/${encodeURIComponent(v)}`)}>{v}</a>
+                                render: (v) => <a onClick={() => navigate(`${basePath.replace(/\/+$/, '')}/routes/${encodeURIComponent(v)}`)}>{v}</a>
                             },
                             {title: '目标 URI', dataIndex: 'uri', key: 'uri', render: (v) => <code>{v}</code>},
                             {title: 'order', dataIndex: 'order', key: 'order', width: 80},

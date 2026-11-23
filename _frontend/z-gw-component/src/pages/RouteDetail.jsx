@@ -9,7 +9,7 @@ import {PageHeader} from '@yuku123/z-frontend-common/ui'
  * 路由详情 — GET /api/gw/routes/{id}（上游按 InMemoryRouteRepository.get(id) 回单条 RouteDefinition）。
  * 上游 404 是 ResponseEntity.notFound() 空体，proxy 会补成 JSON 错误体透出，这里按消息渲染，不猜。
  */
-export default function RouteDetail() {
+export default function RouteDetail({basePath = '/z-gw'}) {
     const {id} = useParams()
     const navigate = useNavigate()
     const [route, setRoute] = useState(null)
@@ -38,7 +38,7 @@ export default function RouteDetail() {
         <div>
             <PageHeader title={`路由详情：${id || '-'}`}
                         subtitle="z-gw 单条 RouteDefinition 的谓词 / 过滤器 / 元数据"
-                        extra={<Button icon={<ArrowLeftOutlined/>} onClick={() => navigate('/gw/routes')}>返回列表</Button>}/>
+                        extra={<Button icon={<ArrowLeftOutlined/>} onClick={() => navigate(`${basePath.replace(/\/+$/, '')}/routes`)}>返回列表</Button>}/>
             {error ? (
                 <Card>
                     <Alert type="error" showIcon
