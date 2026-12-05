@@ -91,17 +91,17 @@
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-core</artifactId>
-                <version>1.2.13</version>
+                <version>1.2.2</version>
             </dependency>
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-parser-json</artifactId>
-                <version>1.2.13</version>
+                <version>1.2.2</version>
             </dependency>
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-dsl-kernel</artifactId>
-                <version>1.2.13</version>
+                <version>1.2.2</version>
             </dependency>
             <!-- z-gw 自家 5 个 reactor 坐标钉 ${project.version}。这一格不是装饰：继承来的 DM 会
                  改写**传递依赖**的版本，而 fleet 里 z-gw 那一格钉的是 repo1 上的旧发布件 1.0.4

@@ -4,9 +4,6 @@ import com.zifang.z.gw.api.GatewayContext;
 import com.zifang.z.gw.api.GatewayException;
 import com.zifang.z.gw.api.GatewayFilter;
 import com.zifang.z.gw.api.GatewayFilterChain;
-import com.zifang.util.core.jwt.Claims;
-import com.zifang.util.core.jwt.Jwt;
-import com.zifang.util.core.jwt.JwtException;
 import com.zifang.z.gw.core.config.GatewayProperties;
 import com.zifang.z.gw.core.server.GatewayHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -61,8 +58,6 @@ public class JwtAuthGlobalFilter implements GatewayFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final byte[] secret;
-    /** 原始密钥文本（z-util Jwt.parser().secret(...) 要 String）。 */
-    private final String secretText;
     private final List<String> publicPaths;
     private final long leewaySeconds;
     private final LongSupplier nowSeconds;
@@ -82,7 +77,6 @@ public class JwtAuthGlobalFilter implements GatewayFilter {
             throw new IllegalStateException("zgw.security.jwt-secret 未配置，无法启用 JwtAuthGlobalFilter");
         }
         this.secret = raw.getBytes(StandardCharsets.UTF_8);
-        this.secretText = raw;
         List<String> pp = security.getPublicPaths();
         this.publicPaths = (pp == null || pp.isEmpty())
                 ? Collections.<String>emptyList()
@@ -162,23 +156,70 @@ public class JwtAuthGlobalFilter implements GatewayFilter {
         if (token == null) {
             return null;
         }
+        String[] parts = token.split("\\.", -1);
+        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+            return null;
+        }
         try {
-            // 验签 + 头部 alg 严格校验 + exp/nbf 容差全部交给 z-util 的 Jwt：
-            //  · 1.2.13 起头部缺 alg 即拒（与本过滤器原有「算法混淆防线」等价）；
-            //  · 非数字 exp/nbf 会 fail-closed（抛 JwtException ⇒ 这里返回 null ⇒ 401）；
-            //  · clock(nowSeconds) 保留本类的固定时钟注入，leeway 边界仍可确定性测试。
-            Claims claims = Jwt.parser()
-                    .algorithm(Jwt.HS256)
-                    .secret(secretText)
-                    .leeway(leewaySeconds)
-                    .clock(nowSeconds)
-                    .parse(token);
-            return claims.asMap();
-        } catch (JwtException e) {
-            // 解码 / JSON / 密钥 / 签名 / 时间任何异常都一律 401，绝不让它们冒到链外变成 500。
+            Map<String, Object> header = parseJsonObject(decode(parts[0]));
+            // 算法混淆防线：alg 必须严格等于 HS256，缺失 / 非字符串 / none / RS256 一律拒绝。
+            // 先定算法再验签，避免用非预期算法计算 MAC。
+            Object alg = header.get("alg");
+            if (!(alg instanceof String) || !"HS256".equals(alg)) {
+                return null;
+            }
+            byte[] signingInput = (parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII);
+            byte[] expectedSig = hmacSha256(signingInput);
+            byte[] providedSig = decode(parts[2]);
+            // 常量时间比对，避免时序侧信道逐字节猜签名。
+            if (!MessageDigest.isEqual(expectedSig, providedSig)) {
+                return null;
+            }
+            Map<String, Object> claims = parseJsonObject(decode(parts[1]));
+            if (!timeClaimsValid(claims)) {
+                return null;
+            }
+            return claims;
+        } catch (GeneralSecurityException | IllegalArgumentException | ParseException e) {
+            // 解码 / JSON / 密钥 / 签名任何异常都一律 401，绝不让它们冒到链外变成 500。
             return null;
         }
     }
+
+    private byte[] hmacSha256(byte[] signingInput) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+        return mac.doFinal(signingInput);
+    }
+
+    private static byte[] decode(String s) {
+        return Base64.getUrlDecoder().decode(s);
+    }
+
+    /**
+     * exp/nbf 容差校验。用 {@code now - exp > leeway} / {@code nbf - now > leeway}
+     * 而不是 {@code exp + leeway}，避免超大 exp 造成 long 溢出。
+     * exp/nbf 若存在但不是 JSON number，视为格式非法直接拒绝（不静默忽略）。
+     */
+    private boolean timeClaimsValid(Map<String, Object> claims) {
+        long now = nowSeconds.getAsLong();
+        if (claims.containsKey("exp")) {
+            Object exp = claims.get("exp");
+            if (!(exp instanceof Number) || now - ((Number) exp).longValue() > leewaySeconds) {
+                return false;
+            }
+        }
+        if (claims.containsKey("nbf")) {
+            Object nbf = claims.get("nbf");
+            if (!(nbf instanceof Number) || ((Number) nbf).longValue() - now > leewaySeconds) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // === publicPaths 匹配（自写最简 ant 风格，不依赖 Spring） ===
+
     static boolean isPublicPath(String path, List<String> patterns) {
         if (path == null || patterns == null || patterns.isEmpty()) {
             return false;
@@ -222,4 +263,213 @@ public class JwtAuthGlobalFilter implements GatewayFilter {
         return false;
     }
 
+    // === 极简 JSON 解析（JDK 自带，避免引入任何第三方依赖） ===
+
+    @SuppressWarnings("serial")
+    private static final class ParseException extends Exception {
+        ParseException(String message) {
+            super(message);
+        }
+    }
+
+    private static Map<String, Object> parseJsonObject(byte[] utf8) throws ParseException {
+        P p = new P(new String(utf8, StandardCharsets.UTF_8));
+        p.skipWs();
+        Object v = p.value();
+        p.skipWs();
+        if (!p.atEnd() || !(v instanceof Map)) {
+            throw new ParseException("not a single JSON object");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> m = (Map<String, Object>) v;
+        return m;
+    }
+
+    /** 递归下降解析器：只需正确解析 object/array/string/number/bool/null，能跳过嵌套声明。 */
+    private static final class P {
+        private final String s;
+        private int i;
+
+        P(String s) {
+            this.s = s;
+        }
+
+        void skipWs() {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    i++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        boolean atEnd() {
+            return i >= s.length();
+        }
+
+        Object value() throws ParseException {
+            skipWs();
+            if (i >= s.length()) {
+                throw new ParseException("eof");
+            }
+            char c = s.charAt(i);
+            switch (c) {
+                case '{': return object();
+                case '[': return array();
+                case '"': return string();
+                case 't': expect("true"); return Boolean.TRUE;
+                case 'f': expect("false"); return Boolean.FALSE;
+                case 'n': expect("null"); return null;
+                default:
+                    if (c == '-' || (c >= '0' && c <= '9')) {
+                        return number();
+                    }
+                    throw new ParseException("bad value");
+            }
+        }
+
+        private void expect(String lit) throws ParseException {
+            if (!s.regionMatches(i, lit, 0, lit.length())) {
+                throw new ParseException("bad literal");
+            }
+            i += lit.length();
+        }
+
+        private Map<String, Object> object() throws ParseException {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            i++; // {
+            skipWs();
+            if (i < s.length() && s.charAt(i) == '}') {
+                i++;
+                return m;
+            }
+            while (true) {
+                skipWs();
+                if (i >= s.length() || s.charAt(i) != '"') {
+                    throw new ParseException("bad key");
+                }
+                String k = string();
+                skipWs();
+                if (i >= s.length() || s.charAt(i) != ':') {
+                    throw new ParseException("no colon");
+                }
+                i++;
+                m.put(k, value());
+                skipWs();
+                if (i >= s.length()) {
+                    throw new ParseException("unterminated object");
+                }
+                char d = s.charAt(i++);
+                if (d == '}') {
+                    return m;
+                }
+                if (d != ',') {
+                    throw new ParseException("bad separator");
+                }
+            }
+        }
+
+        private List<Object> array() throws ParseException {
+            List<Object> a = new ArrayList<Object>();
+            i++; // [
+            skipWs();
+            if (i < s.length() && s.charAt(i) == ']') {
+                i++;
+                return a;
+            }
+            while (true) {
+                a.add(value());
+                skipWs();
+                if (i >= s.length()) {
+                    throw new ParseException("unterminated array");
+                }
+                char d = s.charAt(i++);
+                if (d == ']') {
+                    return a;
+                }
+                if (d != ',') {
+                    throw new ParseException("bad separator");
+                }
+            }
+        }
+
+        private String string() throws ParseException {
+            if (i >= s.length() || s.charAt(i) != '"') {
+                throw new ParseException("bad string");
+            }
+            i++;
+            StringBuilder sb = new StringBuilder();
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') {
+                    return sb.toString();
+                }
+                if (c == '\\') {
+                    if (i >= s.length()) {
+                        throw new ParseException("bad escape");
+                    }
+                    char e = s.charAt(i++);
+                    switch (e) {
+                        case '"': sb.append('"'); break;
+                        case '\\': sb.append('\\'); break;
+                        case '/': sb.append('/'); break;
+                        case 'b': sb.append('\b'); break;
+                        case 'f': sb.append('\f'); break;
+                        case 'n': sb.append('\n'); break;
+                        case 'r': sb.append('\r'); break;
+                        case 't': sb.append('\t'); break;
+                        case 'u':
+                            if (i + 4 > s.length()) {
+                                throw new ParseException("bad unicode");
+                            }
+                            sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                            i += 4;
+                            break;
+                        default: throw new ParseException("bad escape");
+                    }
+                } else if (c < 0x20) {
+                    throw new ParseException("control char in string");
+                } else {
+                    sb.append(c);
+                }
+            }
+            throw new ParseException("unterminated string");
+        }
+
+        private Number number() throws ParseException {
+            int start = i;
+            if (s.charAt(i) == '-') {
+                i++;
+            }
+            while (i < s.length() && Character.isDigit(s.charAt(i))) {
+                i++;
+            }
+            boolean fp = false;
+            if (i < s.length() && s.charAt(i) == '.') {
+                fp = true;
+                i++;
+                while (i < s.length() && Character.isDigit(s.charAt(i))) {
+                    i++;
+                }
+            }
+            if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+                fp = true;
+                i++;
+                if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) {
+                    i++;
+                }
+                while (i < s.length() && Character.isDigit(s.charAt(i))) {
+                    i++;
+                }
+            }
+            String num = s.substring(start, i);
+            try {
+                return fp ? (Number) Double.valueOf(num) : (Number) Long.valueOf(num);
+            } catch (NumberFormatException e) {
+                throw new ParseException("bad number");
+            }
+        }
+    }
 }
