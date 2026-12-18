@@ -180,13 +180,6 @@ logging:
     com.zifang.z.gw: INFO
     io.netty: WARN
 
-# ============================================================
-# Knife4j API 文档
-# ============================================================
-knife4j:
-  enable: true
-  setting:
-    language: zh_cn
 z:
   ext:
     # z-ext 预置埋点自登记控制台（运行期可被控制台切换扩展点实现）

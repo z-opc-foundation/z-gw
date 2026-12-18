@@ -6,8 +6,6 @@ import com.zifang.z.gw.core.router.RouteMatcher;
 import com.zifang.z.meta.api.annotation.BizApi;
 import com.zifang.z.meta.api.annotation.BizField;
 import com.zifang.z.meta.api.annotation.BizParam;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -33,7 +31,6 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/gw/admin/routes")
-@Tag(name = "路由管理")
 public class RouteAdminController {
 
     private final InMemoryRouteRepository repository;
@@ -46,14 +43,12 @@ public class RouteAdminController {
     }
 
     @GetMapping
-    @Operation(summary = "列出全部路由")
     @BizApi(summary = "list", description = "", tags = { "z-gw" })
     public List<RouteDefinition> list() {
         return repository.getRouteDefinitions();
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "获取单条路由")
     @BizApi(summary = "get", description = "", tags = { "z-gw" })
     public ResponseEntity<RouteDefinition> get(@PathVariable @BizParam(name = "id", type = BizField.FieldType.STRING, description = "", position = BizParam.Position.PATH) String id) {
         RouteDefinition r = repository.get(id);
@@ -61,7 +56,6 @@ public class RouteAdminController {
     }
 
     @PostMapping
-    @Operation(summary = "创建路由")
     @BizApi(summary = "create", description = "", tags = { "z-gw" })
     public ResponseEntity<RouteDefinition> create(@RequestBody @BizParam(name = "route", type = BizField.FieldType.STRING, description = "", position = BizParam.Position.BODY) RouteDefinition route) {
         if (route.getId() == null || route.getId().isEmpty()) {
@@ -72,7 +66,6 @@ public class RouteAdminController {
     }
 
     @PutMapping("/{id}")
-    @Operation(summary = "更新路由")
     @BizApi(summary = "update", description = "", tags = { "z-gw" })
     public ResponseEntity<RouteDefinition> update(@PathVariable @BizParam(name = "id", type = BizField.FieldType.STRING, description = "", position = BizParam.Position.PATH) String id,
                                                  @RequestBody @BizParam(name = "route", type = BizField.FieldType.STRING, description = "", position = BizParam.Position.BODY) RouteDefinition route) {
@@ -84,7 +77,6 @@ public class RouteAdminController {
     }
 
     @DeleteMapping("/{id}")
-    @Operation(summary = "删除路由")
     @BizApi(summary = "delete", description = "", tags = { "z-gw" })
     public ResponseEntity<Void> delete(@PathVariable @BizParam(name = "id", type = BizField.FieldType.STRING, description = "", position = BizParam.Position.PATH) String id) {
         repository.delete(id);
@@ -92,7 +84,6 @@ public class RouteAdminController {
     }
 
     @PostMapping("/reload")
-    @Operation(summary = "整体 reload 路由")
     @BizApi(summary = "reload", description = "", tags = { "z-gw" })
     public ResponseEntity<Map<String, Object>> reload(@RequestBody @BizParam(name = "routes", type = BizField.FieldType.JSON, description = "", position = BizParam.Position.BODY) List<RouteDefinition> routes) {
         repository.replaceAll(routes);
@@ -101,7 +92,6 @@ public class RouteAdminController {
     }
 
     @GetMapping("/stats")
-    @Operation(summary = "路由统计信息")
     @BizApi(summary = "stats", description = "", tags = { "z-gw" })
     public Map<String, Object> stats() {
         List<RouteDefinition> routes = repository.getRouteDefinitions();

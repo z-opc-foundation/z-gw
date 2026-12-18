@@ -3,8 +3,6 @@ package com.zifang.z.gw.admin.controller;
 import com.zifang.z.meta.api.annotation.BizApi;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,7 +18,6 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/gw/admin/metrics")
-@Tag(name = "网关指标")
 public class GwMetricsController {
 
     private final MeterRegistry registry;
@@ -31,7 +28,6 @@ public class GwMetricsController {
     }
 
     @GetMapping("/summary")
-    @Operation(summary = "聚合请求数 + 平均 RT")
     @BizApi(summary = "summary", description = "", tags = { "z-gw" })
     public Map<String, Object> summary() {
         Map<String, Object> out = new HashMap<>();
@@ -49,7 +45,6 @@ public class GwMetricsController {
     }
 
     @GetMapping("/routes")
-    @Operation(summary = "按路由维度汇总")
     @BizApi(summary = "perRoute", description = "", tags = { "z-gw" })
     public Map<String, Map<String, Number>> perRoute() {
         Map<String, Map<String, Number>> result = new HashMap<>();
