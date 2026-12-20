@@ -34,6 +34,10 @@ public class TracingGlobalFilter implements GatewayFilter {
     public static final String ATTR_TRACEPARENT = "trace.traceparent";
     public static final String ATTR_GRAY_TAG = "gray.tag";
 
+    /** 响应头：回传本次请求的 traceId / 网关本段 spanId，供调用方串联日志与排查。 */
+    public static final String RESP_TRACE_ID = "X-Trace-Id";
+    public static final String RESP_SPAN_ID = "X-Span-Id";
+
     @Override
     public String name() {
         return NAME;

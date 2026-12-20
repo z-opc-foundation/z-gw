@@ -36,8 +36,12 @@ public class LoggingGlobalFilter implements GatewayFilter {
         String status = (String) ctx.getAttribute("resp.status", String.class);
         if (status == null) status = "-";
 
-        log.info("[{}] {} {} -> {} status={} cost={}ms ip={}",
+        String traceId = ctx.getAttribute(TracingGlobalFilter.ATTR_TRACE_ID, String.class);
+        String spanId = ctx.getAttribute(TracingGlobalFilter.ATTR_SPAN_ID, String.class);
+        log.info("[{}] traceId={} spanId={} {} {} -> {} status={} cost={}ms ip={}",
                 ctx.getRequestId(),
+                traceId == null ? "-" : traceId,
+                spanId == null ? "-" : spanId,
                 ctx.getMethod(),
                 ctx.getPath(),
                 routeId,

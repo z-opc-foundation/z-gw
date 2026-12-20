@@ -111,7 +111,7 @@ z-gw/
 ├── z-gw-api/                      # SPI 与模型（19 个类）：RouteDefinition / GatewayFilter(+Chain/Factory/Global)
 │                                  #   / PredicateFactory / RateLimiter / CircuitBreaker / LoadBalancer
 │                                  #   / ServiceDiscovery+ServiceInstance / GatewayContext；依赖 z-util-core、z-util-parser-json
-├── z-gw-core/                     # Netty 4 手写内核（52 个类 + 33 个测试类）：
+├── z-gw-core/                     # Netty 4 手写内核（52 个类 + 34 个测试类）：
 │   ├── server/                    #   GatewayServer（Nio/Epoll bootstrap）、GatewayHandler（FullHttpRequest 入口）
 │   ├── router/                    #   RouteMatcher、InMemoryRouteRepository、FilterAssembler
 │   ├── predicate/                 #   Path/Method/Header/Host/Weight/Time/Gray + 注册表
@@ -512,8 +512,8 @@ P2 转发时发：XFF: 8.8.8.8, 10.0.0.1        ← P2 自己不在里面
 mvn test
 ```
 
-实测规模：**235 个 `@Test`**（`z-gw-core` 221 + `z-gw-spring-boot-starter` 14），
-36 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
+实测规模：**239 个 `@Test`**（`z-gw-core` 225 + `z-gw-spring-boot-starter` 14），
+37 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
 
 | 测试类 | 数 | 覆盖 |
 |--------|----|------|
@@ -529,6 +529,7 @@ mvn test
 | `PredicateFactoryTest` | 7 | 6 个内置谓词 + SPI 扩展 |
 | `GrayPredicateFactoryTest` | 3 | 灰度标签谓词：缺头不匹配、存在即匹配、简写/映射正则 |
 | `TracingPropagationTest` | 3 | W3C traceparent 入站续接/非法新建、X-Gray-Tag 入站进出站透传与清理 |
+| `GatewayTracePropagationTest` | 4 | 网关响应侧链路追踪：健康检查 / 404 / 错误 / 代理写回都回传 X-Trace-Id 与 X-Span-Id，入站 traceparent 续接，后端伪造同名头被覆盖 |
 | `ServiceDiscoveryWiringTest` | 1 | 注入的 ServiceDiscovery 被 lb:// 解析使用，未注入时回退默认 |
 | `ZConfigNamingServiceDiscoveryTest` | 5 | z-config 命名服务实例映射、健康过滤、变更通知、查询失败保留缓存、配置默认值 |
 | `PredicateShorthandArgTest` | 7 | 谓词的 yml 简写 `Header=X-Trace-Id,.+` / `Weight=group,90` 真的被解析 |

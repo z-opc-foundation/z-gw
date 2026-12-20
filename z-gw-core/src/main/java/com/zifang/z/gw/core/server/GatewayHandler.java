@@ -1,10 +1,14 @@
 package com.zifang.z.gw.core.server;
 
+import com.zifang.util.core.gray.GrayContext;
+import com.zifang.util.core.trace.TraceContext;
+import com.zifang.util.core.trace.TraceContextHolder;
 import com.zifang.z.gw.api.GatewayContext;
 import com.zifang.z.gw.api.GatewayException;
 import com.zifang.z.gw.api.RouteDefinition;
 import com.zifang.z.gw.core.config.CorsPolicy;
 import com.zifang.z.gw.core.config.ServerConfig;
+import com.zifang.z.gw.core.filter.global.TracingGlobalFilter;
 import com.zifang.z.gw.core.http.BackendHttpClient;
 import com.zifang.z.gw.core.router.FilterAssembler;
 import com.zifang.z.gw.core.router.RouteMatcher;
@@ -132,6 +136,10 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
     @Override
     protected void channelRead0(ChannelHandlerContext nettyCtx, FullHttpRequest request) throws Exception {
         GatewayContext ctx = buildContext(nettyCtx, request);
+        // 事件线程上也绑定入站追踪上下文：健康检查 / 预检 / 404 / 池满等未进入过滤器链的早返回
+        // 响应同样能回传 X-Trace-Id / X-Span-Id；进入业务线程后由 TracingGlobalFilter 重新绑定。
+        TraceContextHolder.startFromTraceparent(request.headers().get("traceparent"));
+        GrayContext.set(request.headers().get(GrayContext.HEADER));
 
         try {
             // 健康检查直通
@@ -175,6 +183,9 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
             writeError(nettyCtx, request, ge, corsPolicy);
         } catch (Exception e) {
             writeInternalError(nettyCtx, request, ctx.getRequestId(), e, corsPolicy);
+        } finally {
+            TraceContextHolder.stop();
+            GrayContext.clear();
         }
     }
 
@@ -383,6 +394,7 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
                 .set(HttpHeaderNames.CONTENT_LENGTH, bytes.length);
         // 与预检声明的同一个策略。少了这一格，预检会过、而浏览器读不到实际响应体。
         cors.applyActual(resp.headers(), request.headers().get(HttpHeaderNames.ORIGIN));
+        applyCurrentTraceHeaders(resp.headers());
         if (extraHeaders != null) {
             for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
                 resp.headers().set(e.getKey(), e.getValue());
@@ -414,15 +426,18 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
 
     public static void writeError(ChannelHandlerContext nettyCtx, FullHttpRequest request,
                                   GatewayException ge, CorsPolicy cors) {
+        writeError(nettyCtx, request, ge, cors, null);
+    }
+
+    private static void writeError(ChannelHandlerContext nettyCtx, FullHttpRequest request,
+                                   GatewayException ge, CorsPolicy cors, Map<String, String> baseExtra) {
         String json = "{\"error\":\"" + escape(ge.getCode()) + "\",\"message\":\"" + escape(ge.getMessage()) + "\"}";
+        Map<String, String> extra = baseExtra == null ? new HashMap<String, String>(2) : new HashMap<String, String>(baseExtra);
         if (ge instanceof GatewayException.RateLimitedException) {
             long retry = ((GatewayException.RateLimitedException) ge).getRetryAfterSeconds();
-            Map<String, String> extra = new HashMap<>(2);
             extra.put(HttpHeaderNames.RETRY_AFTER.toString(), Long.toString(Math.max(0L, retry)));
-            writeJson(nettyCtx, request, ge.getHttpStatus(), json, extra, cors);
-        } else {
-            writeJson(nettyCtx, request, ge.getHttpStatus(), json, null, cors);
         }
+        writeJson(nettyCtx, request, ge.getHttpStatus(), json, extra.isEmpty() ? null : extra, cors);
     }
 
     /**
@@ -436,10 +451,16 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
 
     public static void writeInternalError(ChannelHandlerContext nettyCtx, FullHttpRequest request,
                                           String requestId, Throwable cause, CorsPolicy cors) {
+        writeInternalError(nettyCtx, request, requestId, cause, cors, null);
+    }
+
+    private static void writeInternalError(ChannelHandlerContext nettyCtx, FullHttpRequest request,
+                                           String requestId, Throwable cause, CorsPolicy cors,
+                                           Map<String, String> extraHeaders) {
         log.error("[{}] Gateway error", requestId, cause);
         writeJson(nettyCtx, request, 500,
                 "{\"error\":\"Internal Server Error\",\"message\":\"" + escape(cause.getMessage()) + "\"}",
-                null, cors);
+                extraHeaders, cors);
     }
 
     /**
@@ -456,7 +477,7 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
         if (nettyCtx == null || !claimResponse(ctx)) {
             return false;
         }
-        writeError(nettyCtx, request, ge, policyOf(ctx));
+        writeError(nettyCtx, request, ge, policyOf(ctx), traceHeadersOf(ctx));
         return true;
     }
 
@@ -466,8 +487,35 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
         if (nettyCtx == null || !claimResponse(ctx)) {
             return false;
         }
-        writeInternalError(nettyCtx, request, ctx.getRequestId(), cause, policyOf(ctx));
+        writeInternalError(nettyCtx, request, ctx.getRequestId(), cause, policyOf(ctx), traceHeadersOf(ctx));
         return true;
+    }
+
+    /** 从 ctx 上的追踪属性汇总响应头（错误/500 写出时线程上下文已被 TracingGlobalFilter 清理）。 */
+    private static Map<String, String> traceHeadersOf(GatewayContext ctx) {
+        String traceId = ctx.getAttribute(TracingGlobalFilter.ATTR_TRACE_ID, String.class);
+        String spanId = ctx.getAttribute(TracingGlobalFilter.ATTR_SPAN_ID, String.class);
+        if (traceId == null && spanId == null) {
+            return null;
+        }
+        Map<String, String> headers = new HashMap<String, String>(2);
+        if (traceId != null) {
+            headers.put(TracingGlobalFilter.RESP_TRACE_ID, traceId);
+        }
+        if (spanId != null) {
+            headers.put(TracingGlobalFilter.RESP_SPAN_ID, spanId);
+        }
+        return headers;
+    }
+
+    /** 把当前线程追踪上下文回填为响应头；后端的同名头会被网关本段覆盖，显式 extraHeaders 最后仍可覆盖。 */
+    private static void applyCurrentTraceHeaders(io.netty.handler.codec.http.HttpHeaders headers) {
+        TraceContext trace = TraceContextHolder.current();
+        if (trace == null) {
+            return;
+        }
+        headers.set(TracingGlobalFilter.RESP_TRACE_ID, trace.traceId());
+        headers.set(TracingGlobalFilter.RESP_SPAN_ID, trace.spanId());
     }
 
     /**
@@ -507,6 +555,7 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
                                         CorsPolicy policy) {
         FullHttpResponse resp = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.NO_CONTENT);
         policy.applyPreflight(resp.headers(), request.headers().get(HttpHeaderNames.ORIGIN));
+        applyCurrentTraceHeaders(resp.headers());
         nettyCtx.writeAndFlush(resp).addListener(ChannelFutureListener.CLOSE);
     }
 
@@ -559,6 +608,7 @@ public class GatewayHandler extends SimpleChannelInboundHandler<FullHttpRequest>
         if (!client.headers().contains(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN)) {
             cors.applyActual(client.headers(), request.headers().get(HttpHeaderNames.ORIGIN));
         }
+        applyCurrentTraceHeaders(client.headers());
         // AddResponseHeader 等过滤器声明的头，最后落地（优先级最高）
         if (extraHeaders != null) {
             for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
