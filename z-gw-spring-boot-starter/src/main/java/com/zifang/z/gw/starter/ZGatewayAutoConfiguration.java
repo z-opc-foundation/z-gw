@@ -1,5 +1,6 @@
 package com.zifang.z.gw.starter;
 
+import com.zifang.z.gw.api.ServiceDiscovery;
 import com.zifang.z.gw.core.filter.FilterChainBootstrap;
 import com.zifang.z.gw.core.http.BackendHttpClient;
 import com.zifang.z.gw.core.router.FilterAssembler;
@@ -10,7 +11,7 @@ import com.zifang.z.gw.core.server.GatewayHandler;
 import com.zifang.z.gw.core.server.GatewayServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -67,10 +68,14 @@ public class ZGatewayAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(FilterChainBootstrap.class)
-    public FilterChainBootstrap filterChainBootstrap(FilterAssembler filterAssembler, ZGatewayProperties props) {
+    public FilterChainBootstrap filterChainBootstrap(FilterAssembler filterAssembler,
+                                                     ZGatewayProperties props,
+                                                     ObjectProvider<ServiceDiscovery> discoveryProvider) {
         // 把 zgw.security.* 传进过滤链：installDefaults() 在 enabled=true 时注册 JwtAuthGlobalFilter。
-        return new FilterChainBootstrap(filterAssembler, props.getServer(), props.getSecurity(),
-                props.getProtection());
+        // 可选 ServiceDiscovery（如 zgw.naming.enabled=true 时由 ZGatewayNamingAutoConfiguration 提供）
+        // 注入 lb:// 解析；缺省时保持 StaticServiceDiscovery 行为。
+        return new FilterChainBootstrap(filterAssembler, com.zifang.z.gw.core.filter.GatewayFilterFactoryRegistry.getInstance(),
+                props.getServer(), props.getSecurity(), props.getProtection(), discoveryProvider.getIfAvailable());
     }
 
     @Bean(destroyMethod = "shutdown")

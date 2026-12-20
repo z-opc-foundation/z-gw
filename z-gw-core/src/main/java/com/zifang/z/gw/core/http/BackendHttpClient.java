@@ -1,5 +1,8 @@
 package com.zifang.z.gw.core.http;
 
+import com.zifang.util.core.gray.GrayContext;
+import com.zifang.util.core.trace.TraceContextHolder;
+import com.zifang.util.core.trace.TraceIds;
 import com.zifang.z.gw.api.GatewayContext;
 import com.zifang.z.gw.api.ServiceInstance;
 import com.zifang.z.gw.core.config.ServerConfig;
@@ -149,6 +152,26 @@ public class BackendHttpClient {
         }
         if (ctx.getClientIp() != null) {
             req.headers().set("X-Forwarded-For", ctx.getClientIp());
+        }
+
+        // W3C traceparent 向下游透传：优先取 TracingGlobalFilter 绑定的上下文，否则回退 MDC / ctx
+        String traceparent = ctx.getAttribute("trace.traceparent", String.class);
+        if (traceparent == null) {
+            traceparent = TraceContextHolder.current() != null
+                    ? TraceIds.formatTraceparent(TraceContextHolder.current())
+                    : null;
+        }
+        if (traceparent != null && !traceparent.isEmpty()) {
+            req.headers().set("traceparent", traceparent);
+        }
+
+        // 灰度标签向下游透传
+        String grayTag = ctx.getAttribute("gray.tag", String.class);
+        if (grayTag == null) {
+            grayTag = GrayContext.current();
+        }
+        if (grayTag != null && !grayTag.isEmpty()) {
+            req.headers().set(GrayContext.HEADER, grayTag);
         }
 
         // Content-Length

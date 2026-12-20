@@ -1,2 +1,3 @@
 com.zifang.z.gw.starter.ZGatewayAutoConfiguration
 com.zifang.z.gw.starter.host.GwHostAutoConfiguration
+com.zifang.z.gw.starter.naming.ZGatewayNamingAutoConfiguration

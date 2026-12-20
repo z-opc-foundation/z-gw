@@ -34,6 +34,7 @@ public class PredicateFactoryRegistry {
         register(new HostPredicateFactory());
         register(new WeightPredicateFactory());
         register(new TimePredicateFactory());
+        register(new GrayPredicateFactory());
 
         // 尝试 ServiceLoader 自动发现扩展点
         try {

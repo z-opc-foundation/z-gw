@@ -141,5 +141,12 @@
             <artifactId>z-meta-api</artifactId>
             <version>${z-meta.version}</version>
         </dependency>
+        <!-- 可选：z-config 命名服务客户端，用于 zgw.naming.* 服务发现接入。未引入时自动降级为 StaticServiceDiscovery。 -->
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-config-client</artifactId>
+            <version>1.0.12</version>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 </project>

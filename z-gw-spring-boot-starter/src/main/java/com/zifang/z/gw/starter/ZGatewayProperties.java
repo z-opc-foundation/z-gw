@@ -38,12 +38,47 @@ public class ZGatewayProperties extends GatewayProperties implements Initializin
     /** 路由刷新间隔(ms),0 表示只在配置变更时刷新 */
     private long refreshIntervalMs = 0;
 
+    /** 可选服务发现配置:经 z-config 命名服务拉取 lb:// 实例 */
+    private Naming naming = new Naming();
+
     public long getRefreshIntervalMs() {
         return refreshIntervalMs;
     }
 
     public void setRefreshIntervalMs(long refreshIntervalMs) {
         this.refreshIntervalMs = refreshIntervalMs;
+    }
+
+    public Naming getNaming() {
+        return naming;
+    }
+
+    public void setNaming(Naming naming) {
+        this.naming = naming == null ? new Naming() : naming;
+    }
+
+    public static class Naming {
+        /** 是否启用 z-config 命名服务发现(默认关闭);开启时需要 classpath 有 z-config-client */
+        private boolean enabled = false;
+        /** z-config server 地址,如 127.0.0.1:8888 */
+        private String serverAddr;
+        /** 命名空间 */
+        private String namespace = "public";
+        /** 内部调用令牌(可选) */
+        private String internalToken;
+        /** 实例定时刷新间隔(ms),<=0 表示仅首次惰性拉取不调度 */
+        private long refreshIntervalMs = 15000;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getServerAddr() { return serverAddr; }
+        public void setServerAddr(String serverAddr) { this.serverAddr = serverAddr; }
+        public String getNamespace() { return namespace; }
+        public void setNamespace(String namespace) { this.namespace = namespace; }
+        public String getInternalToken() { return internalToken; }
+        public void setInternalToken(String internalToken) { this.internalToken = internalToken; }
+        public long getRefreshIntervalMs() { return refreshIntervalMs; }
+        public void setRefreshIntervalMs(long refreshIntervalMs) { this.refreshIntervalMs = refreshIntervalMs; }
     }
 
     /**

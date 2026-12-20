@@ -38,7 +38,7 @@ Java 8 兼容修复（admin 的 4 处 `Map.of`、`YamlRouteLoader.readAllBytes`�
 |------|------|------|
 | 路由仓库 + 热更新 | `InMemoryRouteRepository` + `RouteMatcher` | admin API 增删改后监听器自动 refresh；`POST /gw/admin/routes/reload` 整体重载 |
 | URI scheme | `LbUriResolver` | 支持 `http://host:port` 直连、`lb://service` 经 SPI 解析、`forward://` 预留。**`https://` 显式拒绝**（出站客户端无 TLS，此前是静默降级成明文，见下方「已知限制」） |
-| 谓词 | `PredicateFactoryRegistry` | 内置 6 个：Path / Method / Header / Host / Weight / Time，支持 Java `ServiceLoader` 扩展 |
+| 谓词 | `PredicateFactoryRegistry` | 内置 7 个：Path / Method / Header / Host / Weight / Time / Gray，支持 Java `ServiceLoader` 扩展 |
 | 灰度分流 | `WeightPredicateFactory` | Weight 分组按权重（examples 演示 90/10） |
 | 负载均衡 | `Random` / `RoundRobin` / `Weighted` / `LeastConnections` / `IpHash` | `LoadBalancer` SPI，默认 RoundRobin |
 | 路由加载 | `YamlRouteLoader` / `SimpleJsonRouteParser` | yml / JSON 双入口（无 Spring 场景可用） |
@@ -86,8 +86,8 @@ Protection → JwtAuth → Error → NettyProxy；其中 `ProtectionGlobalFilter
 - **WebSocket 代理未实现**：`ServerConfig.websocketEnabled` 字段存在但无人读取，Netty pipeline
   （HttpServerCodec + HttpObjectAggregator + ExpectContinue）里没有 WebSocket 协议处理器。
 - **注册中心动态发现/推送未实现**：`ServiceDiscovery` 是 SPI，内置实现只有 `StaticServiceDiscovery`
-  （代码/yml 注册静态实例表）；没有 z-config / nacos 客户端，也没有配置推送监听，`zgw.discovery.*`
-  这类配置键在 `GatewayProperties` 中不存在（仓里没有 `ZGatewayProperties` 这个类）。`lb://` 路由需自备 `ServiceDiscovery` 实现才能解析。
+  （代码/yml 注册静态实例表）；starter 提供可选的 z-config 命名服务适配（`zgw.naming.*`，需 classpath 有 z-config-client,默认关闭），
+  无 z-config 时 `lb://` 路由需自备 `ServiceDiscovery` 实现才能解析；`zgw.discovery.*` 这类配置键在 `GatewayProperties` 中不存在（仓里没有 `ZGatewayProperties` 这个类）。
 - **HTTP/2（`h2c://`）、IP/Header 黑白名单、HMAC 请求体签名**：代码中无实现（`BackendHttpClient`
   注释自述"HTTP/2 后续升级"）。
 - **无仓内部署资产**：本仓没有 Dockerfile / docker-compose / k8s 清单 / Makefile / `deploy/` 目录，
@@ -111,10 +111,10 @@ z-gw/
 ├── z-gw-api/                      # SPI 与模型（19 个类）：RouteDefinition / GatewayFilter(+Chain/Factory/Global)
 │                                  #   / PredicateFactory / RateLimiter / CircuitBreaker / LoadBalancer
 │                                  #   / ServiceDiscovery+ServiceInstance / GatewayContext；依赖 z-util-core、z-util-parser-json
-├── z-gw-core/                     # Netty 4 手写内核（51 个类 + 30 个测试类）：
+├── z-gw-core/                     # Netty 4 手写内核（52 个类 + 33 个测试类）：
 │   ├── server/                    #   GatewayServer（Nio/Epoll bootstrap）、GatewayHandler（FullHttpRequest 入口）
 │   ├── router/                    #   RouteMatcher、InMemoryRouteRepository、FilterAssembler
-│   ├── predicate/                 #   Path/Method/Header/Host/Weight/Time + 注册表
+│   ├── predicate/                 #   Path/Method/Header/Host/Weight/Time/Gray + 注册表
 │   ├── filter/                    #   全局过滤器、8 个工厂、NettyProxyFilter
 │   ├── ratelimit/                 #   TokenBucket / SlidingWindow / FixedWindow
 │   ├── circuitbreaker/            #   SlidingWindowCircuitBreaker
@@ -512,8 +512,8 @@ P2 转发时发：XFF: 8.8.8.8, 10.0.0.1        ← P2 自己不在里面
 mvn test
 ```
 
-实测规模：**223 个 `@Test`**（`z-gw-core` 214 + `z-gw-spring-boot-starter` 9），
-32 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
+实测规模：**235 个 `@Test`**（`z-gw-core` 221 + `z-gw-spring-boot-starter` 14），
+36 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
 
 | 测试类 | 数 | 覆盖 |
 |--------|----|------|
@@ -527,6 +527,10 @@ mvn test
 | `GatewayHandlerErrorResponseTest` | 7 | 过滤器抛异常必须真的写出 HTTP 响应、同一请求不写两个响应 |
 | `RateLimiterKeyCardinalityTest` | 7 | 三个限流器的 keyed 状态表有界（持续轮换 key 不能撑爆堆） |
 | `PredicateFactoryTest` | 7 | 6 个内置谓词 + SPI 扩展 |
+| `GrayPredicateFactoryTest` | 3 | 灰度标签谓词：缺头不匹配、存在即匹配、简写/映射正则 |
+| `TracingPropagationTest` | 3 | W3C traceparent 入站续接/非法新建、X-Gray-Tag 入站进出站透传与清理 |
+| `ServiceDiscoveryWiringTest` | 1 | 注入的 ServiceDiscovery 被 lb:// 解析使用，未注入时回退默认 |
+| `ZConfigNamingServiceDiscoveryTest` | 5 | z-config 命名服务实例映射、健康过滤、变更通知、查询失败保留缓存、配置默认值 |
 | `PredicateShorthandArgTest` | 7 | 谓词的 yml 简写 `Header=X-Trace-Id,.+` / `Weight=group,90` 真的被解析 |
 | `LbUriResolverSchemeTest` | 7 | scheme 分支，含 `https://` 显式拒绝 |
 | `RouteMatcherTest` | 6 | 路由匹配与热更新 |
@@ -587,7 +591,7 @@ _Maintained by the z-opc-foundation organization. z-gw 保持独立仓演进。_
 本项目文档统一收口在 `_doc/` 下:
 
 - [`_doc/001_arch/`](_doc/001_arch/) — 架构与总览:
-  - [`00-overview.md`](_doc/001_arch/00-overview.md) — 项目总览：4 个 reactor 模块的职责边界、6 个谓词 / 8 个过滤器工厂 /
+  - [`00-overview.md`](_doc/001_arch/00-overview.md) — 项目总览：4 个 reactor 模块的职责边界、7 个谓词 / 8 个过滤器工厂 /
     5 种负载均衡 / 3 种限流算法的真实实现面、管理 API 一览、9090 与 8888 两个端口的分工、
     以及「原 README 宣传过但代码里实际没有」的那份如实边界清单
 - [`_doc/003_script/`](_doc/003_script/) — 运维脚本:

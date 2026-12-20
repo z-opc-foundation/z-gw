@@ -1,6 +1,8 @@
 package com.zifang.z.gw.core.filter;
 
 import com.zifang.z.gw.api.GlobalFilter;
+import com.zifang.z.gw.api.ServiceDiscovery;
+import com.zifang.z.gw.core.lb.RoundRobinLoadBalancer;
 import com.zifang.z.gw.core.config.GatewayProperties;
 import com.zifang.z.gw.core.config.ProtectionConfig;
 import com.zifang.z.gw.core.filter.global.JwtAuthGlobalFilter;
@@ -45,6 +47,8 @@ public class FilterChainBootstrap {
     private final GatewayProperties.SecurityConfig security;
     /** 网关级统一防护配置（nullable）；非 null 且 enabled=true 时才注册 ProtectionGlobalFilter */
     private final ProtectionConfig protection;
+    /** 可选服务发现实现（nullable）；提供时 NettyProxyFilter 用它解析 lb:// 路由，否则回退 StaticServiceDiscovery */
+    private final ServiceDiscovery serviceDiscovery;
 
     public FilterChainBootstrap(FilterAssembler filterAssembler) {
         this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(),
@@ -92,12 +96,23 @@ public class FilterChainBootstrap {
                                 com.zifang.z.gw.core.config.ServerConfig serverConfig,
                                 GatewayProperties.SecurityConfig security,
                                 ProtectionConfig protection) {
+        this(filterAssembler, factoryRegistry, serverConfig, security, protection, null);
+    }
+
+    /** 带服务发现：供 starter 把 z-config 命名服务等外部注册中心接进 lb:// 路由解析。 */
+    public FilterChainBootstrap(FilterAssembler filterAssembler,
+                                GatewayFilterFactoryRegistry factoryRegistry,
+                                com.zifang.z.gw.core.config.ServerConfig serverConfig,
+                                GatewayProperties.SecurityConfig security,
+                                ProtectionConfig protection,
+                                ServiceDiscovery serviceDiscovery) {
         this.filterAssembler = filterAssembler;
         this.factoryRegistry = factoryRegistry;
         this.serverConfig = serverConfig == null
                 ? new com.zifang.z.gw.core.config.ServerConfig() : serverConfig;
         this.security = security;
         this.protection = protection;
+        this.serviceDiscovery = serviceDiscovery;
     }
 
     public void installDefaults() {
@@ -126,8 +141,11 @@ public class FilterChainBootstrap {
         filterAssembler.addGlobalFilter(new ErrorHandlingGlobalFilter());
 
         // === 代理过滤器: order=999 最晚执行 ===
+        LbUriResolver uriResolver = serviceDiscovery == null
+                ? LbUriResolver.defaults()
+                : new LbUriResolver(serviceDiscovery, new RoundRobinLoadBalancer());
         filterAssembler.addGlobalFilter(new NettyProxyFilter(
-                new BackendHttpClient(serverConfig), LbUriResolver.defaults(), serverConfig));
+                new BackendHttpClient(serverConfig), uriResolver, serverConfig));
 
         // === 内置过滤器工厂 ===
         factoryRegistry.register(new StripPrefixFilterFactory());
