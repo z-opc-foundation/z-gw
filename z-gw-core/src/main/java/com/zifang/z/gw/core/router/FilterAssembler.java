@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -25,6 +27,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   <li>路由级过滤器从 {@link FilterDefinition} 通过工厂生成</li>
  *   <li>合并后按 order 升序排</li>
  * </ul>
+ *
+ * <p><b>路由级过滤器按路由缓存</b>：{@code RequestRateLimiter} 的限流桶、
+ * {@code Hystrix} 的熔断窗口都是有状态对象，若每个请求都调 {@code factory.apply} 重建，
+ * 桶每次都是满的、熔断器永远 CLOSED —— 限流与熔断实际都不会生效。
+ * 因此按路由 id 缓存已构建的过滤器实例；路由的 filters 配置变化（指纹比对）时重建，
+ * 其余请求复用同一批实例，状态才能跨请求保留。
  */
 public class FilterAssembler {
 
@@ -32,6 +40,8 @@ public class FilterAssembler {
 
     private final List<GatewayFilter> globalFilters = new CopyOnWriteArrayList<>();
     private final GatewayFilterFactoryRegistry factoryRegistry;
+    /** routeId → 该路由最近一次构建的过滤器实例 + 配置指纹 */
+    private final ConcurrentHashMap<String, RouteFilterCache> routeFilterCache = new ConcurrentHashMap<>();
 
     public FilterAssembler() {
         this(GatewayFilterFactoryRegistry.getInstance());
@@ -57,14 +67,9 @@ public class FilterAssembler {
         List<GatewayFilter> all = new ArrayList<>(globalFilters.size() + 8);
         all.addAll(globalFilters);
 
-        // 路由级过滤器
-        if (route != null && route.getFilters() != null) {
-            for (FilterDefinition fd : route.getFilters()) {
-                GatewayFilter filter = buildFilter(fd);
-                if (filter != null) {
-                    all.add(filter);
-                }
-            }
+        // 路由级过滤器（同路由同配置复用实例，保留限流/熔断等有状态过滤器的状态）
+        if (route != null && route.getFilters() != null && !route.getFilters().isEmpty()) {
+            all.addAll(routeFiltersFor(route));
         }
         // 按 order 排序
         all.sort(Comparator.comparingInt(GatewayFilter::order));
@@ -72,6 +77,38 @@ public class FilterAssembler {
             log.trace("Assembled {} filters for route {}", all.size(), route == null ? "(none)" : route.getId());
         }
         return new DefaultGatewayFilterChain(Collections.unmodifiableList(all));
+    }
+
+    private List<GatewayFilter> routeFiltersFor(RouteDefinition route) {
+        String routeId = route.getId();
+        String fingerprint = fingerprint(route.getFilters());
+        RouteFilterCache cache = routeFilterCache.compute(routeId, (id, existing) -> {
+            if (existing != null && existing.fingerprint.equals(fingerprint)) {
+                return existing;
+            }
+            List<GatewayFilter> built = new ArrayList<>(route.getFilters().size());
+            for (FilterDefinition fd : route.getFilters()) {
+                GatewayFilter filter = buildFilter(fd);
+                if (filter != null) {
+                    built.add(filter);
+                }
+            }
+            return new RouteFilterCache(fingerprint, Collections.unmodifiableList(built));
+        });
+        return cache.filters;
+    }
+
+    /** 路由 filters 配置指纹：名字 + 参数按序遍历拼出；任何配置变化都会触发重建 */
+    private static String fingerprint(List<FilterDefinition> filters) {
+        StringBuilder sb = new StringBuilder();
+        for (FilterDefinition fd : filters) {
+            sb.append(fd.getName()).append('{');
+            for (Map.Entry<String, String> e : fd.getArgs().entrySet()) {
+                sb.append(e.getKey()).append('=').append(e.getValue()).append(';');
+            }
+            sb.append("}|");
+        }
+        return sb.toString();
     }
 
     private GatewayFilter buildFilter(FilterDefinition fd) {
@@ -102,5 +139,15 @@ public class FilterAssembler {
 
     public List<GatewayFilter> getGlobalFilters() {
         return Collections.unmodifiableList(globalFilters);
+    }
+
+    private static final class RouteFilterCache {
+        final String fingerprint;
+        final List<GatewayFilter> filters;
+
+        RouteFilterCache(String fingerprint, List<GatewayFilter> filters) {
+            this.fingerprint = fingerprint;
+            this.filters = filters;
+        }
     }
 }

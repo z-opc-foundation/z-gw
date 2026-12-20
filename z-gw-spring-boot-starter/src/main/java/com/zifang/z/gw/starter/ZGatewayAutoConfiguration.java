@@ -69,7 +69,8 @@ public class ZGatewayAutoConfiguration {
     @ConditionalOnMissingBean(FilterChainBootstrap.class)
     public FilterChainBootstrap filterChainBootstrap(FilterAssembler filterAssembler, ZGatewayProperties props) {
         // 把 zgw.security.* 传进过滤链：installDefaults() 在 enabled=true 时注册 JwtAuthGlobalFilter。
-        return new FilterChainBootstrap(filterAssembler, props.getServer(), props.getSecurity());
+        return new FilterChainBootstrap(filterAssembler, props.getServer(), props.getSecurity(),
+                props.getProtection());
     }
 
     @Bean(destroyMethod = "shutdown")

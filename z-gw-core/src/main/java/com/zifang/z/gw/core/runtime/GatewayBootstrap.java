@@ -60,7 +60,8 @@ public class GatewayBootstrap {
         // 同时把 properties.getSecurity() 传进去：installDefaults() 据此在 enabled=true 时
         // 注册 JwtAuthGlobalFilter，让 zgw.security.* 在无 Spring 入口下也真正生效。
         this.filterBootstrap = new FilterChainBootstrap(
-                filterAssembler, properties.getServer(), properties.getSecurity());
+                filterAssembler, properties.getServer(), properties.getSecurity(),
+                properties.getProtection());
 
         GatewayHandler handler = new GatewayHandler(
                 properties.getServer(), routeMatcher, filterAssembler, backendClient);

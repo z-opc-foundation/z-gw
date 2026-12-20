@@ -2,6 +2,7 @@ package com.zifang.z.gw.core.filter;
 
 import com.zifang.z.gw.api.GlobalFilter;
 import com.zifang.z.gw.core.config.GatewayProperties;
+import com.zifang.z.gw.core.config.ProtectionConfig;
 import com.zifang.z.gw.core.filter.global.JwtAuthGlobalFilter;
 import com.zifang.z.gw.core.filter.global.LoggingGlobalFilter;
 import com.zifang.z.gw.core.filter.global.MetricsGlobalFilter;
@@ -19,6 +20,7 @@ import com.zifang.z.gw.core.filter.factory.RewritePathFilterFactory;
 import com.zifang.z.gw.core.filter.factory.StripPrefixFilterFactory;
 import com.zifang.z.gw.core.filter.proxy.NettyProxyFilter;
 import com.zifang.z.gw.core.filter.global.ErrorHandlingGlobalFilter;
+import com.zifang.z.gw.core.protection.ProtectionGlobalFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,43 +43,61 @@ public class FilterChainBootstrap {
      * null = 旧构造器口径（不注册 JwtAuthGlobalFilter）；非 null 且 enabled=true 时才注册。
      */
     private final GatewayProperties.SecurityConfig security;
+    /** 网关级统一防护配置（nullable）；非 null 且 enabled=true 时才注册 ProtectionGlobalFilter */
+    private final ProtectionConfig protection;
 
     public FilterChainBootstrap(FilterAssembler filterAssembler) {
         this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(),
-                new com.zifang.z.gw.core.config.ServerConfig(), null);
+                new com.zifang.z.gw.core.config.ServerConfig(), null, null);
     }
 
     public FilterChainBootstrap(FilterAssembler filterAssembler, GatewayFilterFactoryRegistry factoryRegistry) {
-        this(filterAssembler, factoryRegistry, new com.zifang.z.gw.core.config.ServerConfig(), null);
+        this(filterAssembler, factoryRegistry, new com.zifang.z.gw.core.config.ServerConfig(), null, null);
     }
 
     public FilterChainBootstrap(FilterAssembler filterAssembler,
                                 com.zifang.z.gw.core.config.ServerConfig serverConfig) {
-        this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(), serverConfig, null);
+        this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(), serverConfig, null, null);
     }
 
     public FilterChainBootstrap(FilterAssembler filterAssembler,
                                 GatewayFilterFactoryRegistry factoryRegistry,
                                 com.zifang.z.gw.core.config.ServerConfig serverConfig) {
-        this(filterAssembler, factoryRegistry, serverConfig, null);
+        this(filterAssembler, factoryRegistry, serverConfig, null, null);
     }
 
     /** 带安全配置：供 GatewayBootstrap / starter 自动配置把 {@code zgw.security.*} 接进过滤链。 */
     public FilterChainBootstrap(FilterAssembler filterAssembler,
                                 com.zifang.z.gw.core.config.ServerConfig serverConfig,
                                 GatewayProperties.SecurityConfig security) {
-        this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(), serverConfig, security);
+        this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(), serverConfig, security, null);
     }
 
     public FilterChainBootstrap(FilterAssembler filterAssembler,
                                 GatewayFilterFactoryRegistry factoryRegistry,
                                 com.zifang.z.gw.core.config.ServerConfig serverConfig,
                                 GatewayProperties.SecurityConfig security) {
+        this(filterAssembler, factoryRegistry, serverConfig, security, null);
+    }
+
+    public FilterChainBootstrap(FilterAssembler filterAssembler,
+                                com.zifang.z.gw.core.config.ServerConfig serverConfig,
+                                GatewayProperties.SecurityConfig security,
+                                ProtectionConfig protection) {
+        this(filterAssembler, GatewayFilterFactoryRegistry.getInstance(), serverConfig, security, protection);
+    }
+
+    public FilterChainBootstrap(FilterAssembler filterAssembler,
+                                GatewayFilterFactoryRegistry factoryRegistry,
+                                com.zifang.z.gw.core.config.ServerConfig serverConfig,
+                                GatewayProperties.SecurityConfig security,
+                                ProtectionConfig protection) {
         this.filterAssembler = filterAssembler;
         this.factoryRegistry = factoryRegistry;
         this.serverConfig = serverConfig == null
                 ? new com.zifang.z.gw.core.config.ServerConfig() : serverConfig;
         this.security = security;
+        this.protection = protection;
     }
 
     public void installDefaults() {
@@ -97,6 +117,9 @@ public class FilterChainBootstrap {
         // JWT 鉴权（order=0，Tracing 之后、ErrorHandling/Proxy 之前）：仅当显式传入安全配置
         // 且 enabled=true 时注册。enabled=false 或旧构造器（未传 security）都不注册，
         // 与 GatewayProperties#validate() 「显式关闭才放行」的口径一致。
+        if (protection != null && protection.isEnabled()) {
+            filterAssembler.addGlobalFilter(new ProtectionGlobalFilter(protection));
+        }
         if (security != null && security.isEnabled()) {
             filterAssembler.addGlobalFilter(new JwtAuthGlobalFilter(security));
         }

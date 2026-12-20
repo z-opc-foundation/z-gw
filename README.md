@@ -43,8 +43,9 @@ Java 8 兼容修复（admin 的 4 处 `Map.of`、`YamlRouteLoader.readAllBytes`�
 | 负载均衡 | `Random` / `RoundRobin` / `Weighted` / `LeastConnections` / `IpHash` | `LoadBalancer` SPI，默认 RoundRobin |
 | 路由加载 | `YamlRouteLoader` / `SimpleJsonRouteParser` | yml / JSON 双入口（无 Spring 场景可用） |
 
-过滤器链（`FilterChainBootstrap.installDefaults`，**6 个**全局过滤器，顺序 Tracing → Metrics → Logging →
-JwtAuth → Error → NettyProxy；其中 `JwtAuthGlobalFilter` 仅在 `zgw.security.enabled=true` 时注册（HS256 鉴权）；
+过滤器链（`FilterChainBootstrap.installDefaults`，**7 个**全局过滤器，顺序 Tracing → Metrics → Logging →
+Protection → JwtAuth → Error → NettyProxy；其中 `ProtectionGlobalFilter` 仅在 `zgw.protection.enabled=true` 时注册（网关级统一限流+熔断），
+`JwtAuthGlobalFilter` 仅在 `zgw.security.enabled=true` 时注册（HS256 鉴权）；
 **CORS 不在链里**，它由 `GatewayHandler` 在链外处理，见下方「如实边界」）：
 
 | 能力 | 实现 | 说明 |
@@ -52,6 +53,7 @@ JwtAuth → Error → NettyProxy；其中 `JwtAuthGlobalFilter` 仅在 `zgw.secu
 | 限流 | `RateLimitFilterFactory`（`RequestRateLimiter`） | 算法实测三种：`tokenBucket` / `slidingWindow` / `fixedWindow`；`keyResolver: ip` 或 `header:<名称>` |
 | 客户端 IP | `GatewayHandler.resolveClientIp` + `zgw.server.trustedProxyHops` | **默认 0 = 不采信任何请求头**，`clientIp` 只取 TCP 远端地址。设成 N（前面有 N 层自有代理）才从 `X-Forwarded-For` 右往左数第 N 段 |
 | 熔断 | `HystrixFilterFactory` + `SlidingWindowCircuitBreaker` | errorThresholdPercentage / requestVolumeThreshold / sleepWindowMs 三参 |
+| 网关级统一防护 | `ProtectionGlobalFilter`（`zgw.protection.*`，默认关闭） | 对所有路由统一限流（`tokenBucket`/`slidingWindow`/`fixedWindow`，按 route/ip/header 分组）+ 熔断（按路由分组、4xx 不计失败）；路由级限流/熔断实例按路由缓存，状态跨请求保留 |
 | 重试 | `RetryFilterFactory` | retries + backoffMs |
 | 改写 | `StripPrefix` / `PrefixPath` / `RewritePath` / `AddRequestHeader` / `AddResponseHeader` | 均为过滤器工厂 |
 | CORS | `CorsPolicy`（由 `ServerConfig` 的 `cors-*` 五个字段派生）+ `GatewayHandler` 的预检直通 | **默认关闭**；开启后 `corsAllowedOrigins` 支持 `*` 或白名单，命中回显并带 `Vary: Origin` |
@@ -109,7 +111,7 @@ z-gw/
 ├── z-gw-api/                      # SPI 与模型（19 个类）：RouteDefinition / GatewayFilter(+Chain/Factory/Global)
 │                                  #   / PredicateFactory / RateLimiter / CircuitBreaker / LoadBalancer
 │                                  #   / ServiceDiscovery+ServiceInstance / GatewayContext；依赖 z-util-core、z-util-parser-json
-├── z-gw-core/                     # Netty 4 手写内核（48 个类 + 27 个测试类）：
+├── z-gw-core/                     # Netty 4 手写内核（51 个类 + 30 个测试类）：
 │   ├── server/                    #   GatewayServer（Nio/Epoll bootstrap）、GatewayHandler（FullHttpRequest 入口）
 │   ├── router/                    #   RouteMatcher、InMemoryRouteRepository、FilterAssembler
 │   ├── predicate/                 #   Path/Method/Header/Host/Weight/Time + 注册表
@@ -510,8 +512,8 @@ P2 转发时发：XFF: 8.8.8.8, 10.0.0.1        ← P2 自己不在里面
 mvn test
 ```
 
-实测规模：**210 个 `@Test`**（`z-gw-core` 201 + `z-gw-spring-boot-starter` 9），
-29 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
+实测规模：**223 个 `@Test`**（`z-gw-core` 214 + `z-gw-spring-boot-starter` 9），
+32 个测试类（复算口径排除本仓 README 自守卫 `ReadmeClaimsTest.java`），无外部依赖即可全跑：
 
 | 测试类 | 数 | 覆盖 |
 |--------|----|------|
@@ -536,6 +538,9 @@ mvn test
 | `FilterChainBootstrapDefaultsTest` | 3 | 默认全局过滤器链的构成与 order 排序；CORS 不在链里（由 `GatewayHandler` 处理） |
 | `JwtAuthGlobalFilterTest` | 13 | JWT 鉴权接链：有效 token / 过期 / 错签 / alg=none / alg=RS256 / 缺 header / 格式错 / nbf 未生效 / leeway 边界 / publicPaths（含 `/**`）放行 / enabled=false 不注册 / enabled=true 注册且 order 正确 / 端到端真写出 401 且不泄露密钥 |
 | `FilterFactoryShorthandArgTest` | 8 | 限流/熔断/重试三个工厂的 yml 简写参数真的生效（此前静默落回默认值） |
+| `FilterAssemblerRouteCacheTest` | 4 | 路由级过滤器按路由缓存：限流桶/熔断窗口状态跨请求保留，配置变化重建，路由间隔离 |
+| `GatewayProtectionTest` | 6 | 网关级统一限流+熔断：默认关闭、开启注册、按路由分组限流/熔断、4xx 不计熔断失败 |
+| `ErrorHandlingOuterChainTest` | 3 | ErrorHandling 只标注并重抛异常：外层 Retry 真重试、Hystrix 真记失败熔断、响应只写一次 |
 | `AddResponseHeaderEndToEndTest` | 8 | `AddResponseHeader` 声明的头真的落到出站响应，并定义与后端/ACAO 兜底的优先级 |
 | `LeastConnectionsInFlightTest` | 5 | 最少连接的输入真有人维护（转发中在计数、四条出口都归还） |
 | `WeightedLoadBalancerScaleTest` | 4 | SWRR 状态跟着实例数走（扩容不再把整条路由打成 502） |

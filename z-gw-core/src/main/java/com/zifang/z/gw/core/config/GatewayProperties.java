@@ -17,6 +17,7 @@ public class GatewayProperties {
     private boolean enabled = true;
     private ServerConfig server = new ServerConfig();
     private SecurityConfig security = new SecurityConfig();
+    private ProtectionConfig protection = new ProtectionConfig();
     private List<RouteDefinition> routes = new ArrayList<>();
 
     public boolean isEnabled() { return enabled; }
@@ -24,7 +25,13 @@ public class GatewayProperties {
     public ServerConfig getServer() { return server; }
     public void setServer(ServerConfig server) { this.server = server; }
     public SecurityConfig getSecurity() { return security; }
-    public void setSecurity(SecurityConfig security) { this.security = security; }
+    public void setSecurity(SecurityConfig security) {
+        this.security = security == null ? new SecurityConfig() : security;
+    }
+    public ProtectionConfig getProtection() { return protection; }
+    public void setProtection(ProtectionConfig protection) {
+        this.protection = protection == null ? new ProtectionConfig() : protection;
+    }
     public List<RouteDefinition> getRoutes() { return routes; }
     public void setRoutes(List<RouteDefinition> routes) {
         this.routes = routes == null ? Collections.emptyList() : routes;
