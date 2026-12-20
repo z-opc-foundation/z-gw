@@ -14,8 +14,8 @@
 | 字段 | 值 |
 |------|-----|
 | **仓库** | `z-gw`（remote：`github.com/z-opc-foundation/z-gw`） |
-| **Maven 坐标** | `io.github.yuku123:z-gw:1.0.7`（根 POM 直接钉 `<version>`，flatten-maven-plugin 1.5.0 `oss` 模式常开） |
-| **当前版本** | `1.0.7`（2026-11-18 按 pom 现读订正；此前 README 写的 1.0.5/1.0.6 已过期） |
+| **Maven 坐标** | `io.github.yuku123:z-gw:1.0.8`（根 POM 直接钉 `<version>`，flatten-maven-plugin 1.5.0 `oss` 模式常开） |
+| **当前版本** | `1.0.8`（2026-12-20 按 pom 现读订正；此前 README 写的 1.0.5/1.0.6/1.0.7 已过期） |
 | **父项目** | `io.github.yuku123:z-boot-parent:1.2.6`（`<relativePath/>` 留空，parent 在 repo1 不在磁盘） |
 | **Maven Central** | 已发布（repo1 实测 HTTP 200）：`z-gw` / `z-gw-api` / `z-gw-core` / `z-gw-spring-boot-starter` / `z-gw-admin` 均到 `1.0.6`（repo1 maven-metadata 实测已发 1.0.1–1.0.6） |
 | **默认端口** | `9090` — Netty 网关代理端口（`zgw.server.port`）；`8888` — Spring Web 管理端口（examples 的 `server.port`，承载 admin API / actuator / Knife4j） |
@@ -107,7 +107,7 @@ Protection → JwtAuth → Error → NettyProxy；其中 `ProtectionGlobalFilter
 
 ```
 z-gw/
-├── pom.xml                        # 根聚合 POM：parent z-boot-parent:1.2.6，版本 1.0.7，central profile 发布
+├── pom.xml                        # 根聚合 POM：parent z-boot-parent:1.2.6，版本 1.0.8，central profile 发布
 ├── z-gw-api/                      # SPI 与模型（19 个类）：RouteDefinition / GatewayFilter(+Chain/Factory/Global)
 │                                  #   / PredicateFactory / RateLimiter / CircuitBreaker / LoadBalancer
 │                                  #   / ServiceDiscovery+ServiceInstance / GatewayContext；依赖 z-util-core、z-util-parser-json
@@ -187,7 +187,7 @@ cd z-gw-examples && mvn spring-boot:run
 <dependency>
     <groupId>io.github.yuku123</groupId>
     <artifactId>z-gw-spring-boot-starter</artifactId>
-    <version>1.0.7</version>
+    <version>1.0.8</version>
 </dependency>
 ```
 
