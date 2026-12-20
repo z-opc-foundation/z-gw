@@ -1,6 +1,7 @@
 package com.zifang.z.gw.core.filter.factory;
 
 import com.zifang.z.gw.api.GatewayContext;
+import com.zifang.util.core.lang.StringUtil;
 import com.zifang.z.gw.api.GatewayFilter;
 import com.zifang.z.gw.api.GatewayFilterChain;
 import com.zifang.z.gw.api.GatewayFilterFactory;
@@ -32,7 +33,7 @@ public class PrefixPathFilterFactory implements GatewayFilterFactory {
         private final String prefix;
 
         PrefixPathFilter(String prefix) {
-            this.prefix = prefix == null ? "" : prefix.trim();
+            this.prefix = StringUtil.trimToEmpty(prefix);
         }
 
         @Override
